@@ -1,23 +1,21 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import auth, agents, products, analyze
+from app.routers import auth, applicants, workflow, chat
 
-app = FastAPI(title="AI Service API", version="1.0.0")
+app = FastAPI(title="Social Support – LLM Backend", version="1.0.0")
 
-# CORS (adjust origins as needed)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # prod: set specific origins
+    allow_origins=["*"],  # tighten in prod
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Routers
 app.include_router(auth.router)
-app.include_router(agents.router)
-app.include_router(products.router)
-app.include_router(analyze.router)
+app.include_router(applicants.router)
+app.include_router(workflow.router)
+app.include_router(chat.router)
 
 @app.get("/", tags=["health"])
 def health():

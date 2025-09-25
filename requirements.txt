@@ -8,4 +8,8 @@ requests==2.32.3
 beautifulsoup4==4.12.3
 pydantic>=2.7
 pydantic-settings>=2.6
+openai
+ollama==0.3.3
+langgraph==0.2.39
+langfuse==3.5.0
 

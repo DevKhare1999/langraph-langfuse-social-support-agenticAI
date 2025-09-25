@@ -8,8 +8,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 @router.post("/signup", response_model=Message, status_code=201)
 def signup(payload: UserCreate):
-    ok = create_user(payload.username, payload.password)
-    if not ok:
+    if not create_user(payload.username, payload.password):
         raise HTTPException(status_code=400, detail="Username already exists")
     return {"message": "User created successfully"}
 
@@ -17,5 +16,4 @@ def signup(payload: UserCreate):
 def login(payload: UserCreate):
     if not authenticate_user(payload.username, payload.password):
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    token = create_access_token(subject=payload.username)
-    return {"token": token}
+    return {"token": create_access_token(payload.username)}
