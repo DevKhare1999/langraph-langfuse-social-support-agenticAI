@@ -7,7 +7,7 @@ from app.routers.deps import get_current_user
 from app.core.config import get_settings
 
 # OpenAI: use the modern SDK
-from openai import OpenAI
+# from openai import OpenAI
 
 router = APIRouter(prefix="/analyze", tags=["analyze"])
 
@@ -20,6 +20,7 @@ def analyze(payload: AnalyzeIn, user=Depends(get_current_user)):
     full_url = f"https://r.jina.ai/{payload.url}"
 
     try:
+        '''
         resp = requests.get(full_url, timeout=20)
         resp.raise_for_status()
         soup = BeautifulSoup(resp.content, "html.parser")
@@ -60,12 +61,12 @@ def analyze(payload: AnalyzeIn, user=Depends(get_current_user)):
                 return json.loads(inner)
             return json.loads(text)
 
-        obj = extract_json(response_text)
+        obj = extract_json(response_text)'''
 
         return AnalyzeOut(
-            name=obj.get("name"),
-            price=obj.get("price"),
-            description=obj.get("description"),
+            name="name",
+            price="price",
+            description="description",
         )
 
     except requests.exceptions.RequestException as e:
