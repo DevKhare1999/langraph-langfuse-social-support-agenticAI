@@ -213,6 +213,7 @@ CREATE TABLE IF NOT EXISTS decisions (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+---
 ## Frontend Navigation (Streamlit)
 
 1. **Login**
