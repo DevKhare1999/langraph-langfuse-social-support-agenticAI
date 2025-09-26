@@ -103,7 +103,7 @@ def _load_provider_model_once():
     else:
         _PROVIDER_MODEL, _PROVIDER_LABELS = None, None
 
-
+@observe(name="sub_tool:enablement_recos")
 def _rule_based_enablement_recos(applicant: dict, ctx: dict, top_k: int = 4) -> dict:
     """Your original heuristic as a fallback path."""
     role = str(applicant.get("job_role","")).lower()
