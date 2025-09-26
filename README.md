@@ -105,6 +105,74 @@ LANGFUSE_HOST= http://host.docker.internal:3000
 ```
 ---
 
+## Train the ML Model (Provider Recommendations)
+
+We use a scikit-learn **multi-label** pipeline trained on a synthetic dataset. The model is optional; if missing, the backend falls back to rules.
+
+### 1) Install local deps (for training)
+
+```bash
+python -m venv venv
+source venv/Script/activate
+
+pip install -r requirements.txt
+```
+
+**Run as a module**
+
+```bash
+python -m ml.train_provider_reco --model_dir app/models
+```
+
+
+This will generate:
+
+* `app/models/provider_reco.joblib`
+* `app/models/provider_reco_labels.joblib`
+
+### 3) (Optional) Smoke test
+
+```bash
+python -m ml.smoke_test.py
+```
+
+---
+## Docker Compose (Backend + Frontend + Postgres + Ollama)
+
+> The commands below assume your `docker-compose.yml` defines at least:
+>
+> * `backend` (FastAPI)
+> * `postgres`
+> * `ollama` (optional if you run Ollama on host; then set `OLLAMA_HOST` appropriately)
+
+### 1) Build (no cache)
+
+```bash
+docker compose build --no-cache
+```
+
+### 2) Up (detached)
+
+```bash
+docker compose up -d
+```
+
+Frontend:
+
+```bash
+export API_BASE_URL="http://localhost:8000"   # PowerShell: $env:API_BASE_URL="http://localhost:8000"
+pip install requests
+pip install streamlit
+streamlit run streamlit_app.py
+```
+
+Ollama (if not already running):
+
+```bash
+ollama serve
+```
+
+---
 ## Database Schema (one-time)
 
 Run these SQL statements **once** (they’re what the backend expects):
@@ -144,85 +212,6 @@ CREATE TABLE IF NOT EXISTS decisions (
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
-```
-
-If you’re using Docker Compose with a Postgres service and an `initdb` folder, you can place this SQL into a file like `docker/postgres/init/001_schema.sql` to auto-init.
-
----
-
-## Train the ML Model (Provider Recommendations)
-
-We use a scikit-learn **multi-label** pipeline trained on a synthetic dataset. The model is optional; if missing, the backend falls back to rules.
-
-### 1) Install local deps (for training)
-
-```bash
-python -m venv venv
-source venv/Script/activate
-
-pip install -r requirements.txt
-```
-
-**Run as a module**
-
-```bash
-python -m ml.train_provider_reco --model_dir app/models
-```
-
-
-This will generate:
-
-* `app/models/provider_reco.joblib`
-* `app/models/provider_reco_labels.joblib`
-
-### 3) (Optional) Smoke test
-
-```bash
-python ml/smoke_test.py
-```
-
-If you moved custom transformers into `ml/components.py` and trained via module mode, the pickle should resolve without errors.
-
-> **Common error**: `ModuleNotFoundError: No module named 'ml'`
-> Fix by running `python -m ml.train_provider_reco ...` from repo root or setting `PYTHONPATH=.`.
-
----
-## Docker Compose (Backend + Frontend + Postgres + Ollama)
-
-> The commands below assume your `docker-compose.yml` defines at least:
->
-> * `backend` (FastAPI)
-> * `postgres`
-> * `ollama` (optional if you run Ollama on host; then set `OLLAMA_HOST` appropriately)
-
-### 1) Build (no cache)
-
-```bash
-docker compose build --no-cache
-```
-
-### 2) Up (detached)
-
-```bash
-docker compose up -d
-```
-
-Frontend:
-
-```bash
-export API_BASE_URL="http://localhost:8000"   # PowerShell: $env:API_BASE_URL="http://localhost:8000"
-pip install requests
-pip install streamlit
-streamlit run streamlit_app.py
-```
-
-Ollama (if not already running):
-
-```bash
-ollama serve
-```
-
----
 
 ## Frontend Navigation (Streamlit)
 
