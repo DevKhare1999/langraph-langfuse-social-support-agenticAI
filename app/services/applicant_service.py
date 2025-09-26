@@ -78,10 +78,10 @@ def update_applicant(applicant_id: int, payload: ApplicantUpdate) -> Optional[Di
     if payload.extra_data is not None:
         if payload.extra_strategy == "replace":
             set_clauses.append("extra_data = %s")
-            args.append(payload.extra_data)
+            args.append(json.dumps(payload.extra_data))
         else:  # merge
             set_clauses.append("extra_data = COALESCE(extra_data, '{}'::jsonb) || %s::jsonb")
-            args.append(payload.extra_data)
+            args.append(json.dumps(payload.extra_data))
 
     if not set_clauses:
         # nothing to update

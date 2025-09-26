@@ -1,4 +1,5 @@
 import os
+import io
 import json
 import time
 import requests
@@ -20,6 +21,8 @@ def init_session():
         "page": "login",           # login -> main -> (applicants / records / chat)
         "selected_applicant_id": None,
         "chat_history": {},        # { applicant_id: [{"role","content"}, ...] }
+        "last_upload_response": None,
+        "edited_from_extract": {}, # temp holder for edited fields from extract
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -38,14 +41,33 @@ def api_post(path: str, payload: Dict[str, Any], auth: bool = True) -> requests.
     headers = {"Content-Type": "application/json"}
     if auth:
         headers.update(_auth_headers())
-    return requests.post(url, headers=headers, data=json.dumps(payload), timeout=30000)
+    return requests.post(url, headers=headers, data=json.dumps(payload), timeout=60)
 
 def api_get(path: str, auth: bool = True) -> requests.Response:
     url = f"{API_BASE_URL}{path}"
     headers = {}
     if auth:
         headers.update(_auth_headers())
-    return requests.get(url, headers=headers, timeout=30000)
+    return requests.get(url, headers=headers, timeout=60)
+
+def api_patch(path: str, payload: Dict[str, Any], auth: bool = True) -> requests.Response:
+    url = f"{API_BASE_URL}{path}"
+    headers = {"Content-Type": "application/json"}
+    if auth:
+        headers.update(_auth_headers())
+    return requests.patch(url, headers=headers, data=json.dumps(payload), timeout=60)
+
+def api_upload_ingest(file_bytes: bytes, filename: str, content_type: str, applicant_id: Optional[int], save: bool) -> requests.Response:
+    url = f"{API_BASE_URL}/ingest/upload"
+    params = {}
+    if applicant_id:
+        params["applicant_id"] = str(applicant_id)
+    params["save"] = "true" if save else "false"
+    headers = _auth_headers()
+    files = {
+        "file": (filename, file_bytes, content_type or "application/octet-stream")
+    }
+    return requests.post(url, headers=headers, params=params, files=files, timeout=120)
 
 # =========================
 # UI Helpers
@@ -149,39 +171,17 @@ def page_applicants():
     top_nav()
     st.subheader("🧑‍💼 Applicant Data")
 
-    with st.expander("➕ Add Applicant", expanded=True):
-        with st.form("create_applicant"):
-            c1, c2, c3 = st.columns(3)
-            with c1:
-                name = st.text_input("Name", value="Dev Worker")
-                emirates_id = st.text_input("Emirates ID", value="784-1987-1234567-1")
-                age = st.number_input("Age", min_value=1, value=29)
-                family_size = st.number_input("Family Size", min_value=1, value=3)
-            with c2:
-                job_role = st.text_input("Job Role", value="HVAC Technician")
-                skills_txt = st.text_input("Skills (comma-sep)", value="HVAC, AutoCAD, Site, Excel")
-                monthly_income_aed = st.number_input("Monthly Income (AED)", min_value=0.0, value=5200.0, step=100.0)
-                liabilities_aed = st.number_input("Liabilities (AED)", min_value=0.0, value=1800.0, step=100.0)
-            with c3:
-                assets_aed = st.number_input("Assets (AED)", min_value=0.0, value=25000.0, step=500.0)
-                employment_history_months = st.number_input("Employment History (months)", min_value=0, value=10)
-                region = st.text_input("Region", value="UAE")
+    tab_manual, tab_edit, tab_upload, tab_docs = st.tabs(
+        ["✍️ Manual Entry", "🛠️ Edit Existing", "📄 Upload Document", "🗂️ View Documents"]
+    )
 
+    # --------- Manual Entry ----------
+    with tab_manual:
+        st.markdown("#### Create a new applicant")
+        with st.form("create_applicant"):
+            payload = render_applicant_form()
             submitted = st.form_submit_button("Create Applicant")
             if submitted:
-                payload = {
-                    "name": name,
-                    "emirates_id": emirates_id,
-                    "age": int(age),
-                    "family_size": int(family_size),
-                    "job_role": job_role,
-                    "skills": [s.strip() for s in skills_txt.split(",") if s.strip()],
-                    "monthly_income_aed": float(monthly_income_aed),
-                    "liabilities_aed": float(liabilities_aed),
-                    "assets_aed": float(assets_aed),
-                    "employment_history_months": int(employment_history_months),
-                    "region": region,
-                }
                 try:
                     r = api_post("/applicants", payload)
                     if r.status_code in (200, 201):
@@ -194,31 +194,326 @@ def page_applicants():
                 except Exception as e:
                     st.error(f"Network error: {e}")
 
-    st.markdown("---")
-    st.subheader("📋 Existing Applicants")
+    # --------- Edit Existing ----------
+    with tab_edit:
+        st.markdown("#### Edit an existing applicant")
+        row, selected_id = select_applicant_with_preview(key = "edit_select_applicant" )
+        if selected_id:
+            with st.form("edit_applicant"):
+                update_payload = render_applicant_update_form(row)
+                submitted = st.form_submit_button("Save Changes")
+                if submitted:
+                    try:
+                        r = api_patch(f"/applicants/{selected_id}", update_payload)
+                        if r.status_code == 200:
+                            st.success("Applicant updated.")
+                            st.session_state["selected_applicant_id"] = selected_id
+                            time.sleep(0.6)
+                            st.rerun()
+                        else:
+                            st.error(r.json().get("detail") or "Update failed.")
+                    except Exception as e:
+                        st.error(f"Network error: {e}")
+
+    # --------- Upload Document ----------
+    with tab_upload:
+        st.markdown("#### Upload a document to extract & map applicant data")
+        st.caption("PDFs with digital text use pdfplumber; scanned PDFs/images use OCR; then LLM maps fields.")
+        upload_col1, upload_col2 = st.columns([2, 1])
+        with upload_col1:
+            file = st.file_uploader("Choose PDF or image", type=["pdf","png","jpg","jpeg","tiff","tif"])
+        with upload_col2:
+            applicant_id_for_update = st.text_input("Existing Applicant ID (optional)", value=str(st.session_state.get("selected_applicant_id") or ""))
+            applicant_id_for_update = int(applicant_id_for_update) if applicant_id_for_update.strip().isdigit() else None
+            save_new = st.checkbox("Create new from extracted fields", value=False)
+
+        if st.button("Process Document"):
+            if not file:
+                st.warning("Please choose a file to upload.")
+            else:
+                try:
+                    bytes_data = file.read()
+                    content_type = file.type or "application/octet-stream"
+                    resp = api_upload_ingest(bytes_data, file.name, content_type, applicant_id_for_update, save_new)
+                    if resp.status_code == 200:
+                        out = resp.json()
+                        st.session_state["last_upload_response"] = out
+                        st.session_state["edited_from_extract"] = out.get("extracted_fields") or {}
+                        st.success("Document processed.")
+                    else:
+                        st.error(resp.json().get("detail") or "Upload failed.")
+                except Exception as e:
+                    st.error(f"Network error: {e}")
+
+        if st.session_state.get("last_upload_response"):
+            st.markdown("---")
+            st.markdown("#### Extracted fields (editable)")
+            with st.form("edit_extracted"):
+                edited = render_applicant_editable_from_extract(st.session_state["edited_from_extract"])
+                colA, colB = st.columns(2)
+                with colA:
+                    apply_existing = st.form_submit_button("Apply to Selected Applicant (PATCH)")
+                with colB:
+                    create_new_from_edit = st.form_submit_button("Create New Applicant from Edited Fields")
+
+                if apply_existing:
+                    if not applicant_id_for_update:
+                        st.warning("Provide an existing Applicant ID to apply updates.")
+                    else:
+                        try:
+                            r = api_patch(f"/applicants/{int(applicant_id_for_update)}", edited)
+                            if r.status_code == 200:
+                                st.success("Applied to existing applicant.")
+                                st.session_state["selected_applicant_id"] = int(applicant_id_for_update)
+                            else:
+                                st.error(r.json().get("detail") or "Patch failed.")
+                        except Exception as e:
+                            st.error(f"Network error: {e}")
+
+                if create_new_from_edit:
+                    try:
+                        # Convert update payload to create payload (fill defaults)
+                        new_payload = update_to_create_payload(edited)
+                        r = api_post("/applicants", new_payload)
+                        if r.status_code in (200, 201):
+                            st.success(f"Applicant created (ID: {r.json()['id']}).")
+                            st.session_state["selected_applicant_id"] = r.json()["id"]
+                        else:
+                            st.error(r.json().get("detail") or "Create failed.")
+                    except Exception as e:
+                        st.error(f"Network error: {e}")
+
+            st.markdown("**Raw Upload Response**")
+            st.code(json.dumps(st.session_state["last_upload_response"], indent=2), language="json")
+
+    # --------- View Documents ----------
+    with tab_docs:
+        st.markdown("#### View uploaded documents (linked to an applicant)")
+        row, selected_id = select_applicant_with_preview(key="docs_select_applicant")
+        if not selected_id:
+            st.info("Select an applicant to view documents.")
+        else:
+            st.info("Attempting to fetch documents via `/documents?applicant_id=...` (if not implemented, ask me to add it in backend).")
+            try:
+                resp = api_get(f"/documents?applicant_id={selected_id}")
+                if resp.status_code == 200:
+                    docs = resp.json().get("documents", [])
+                    if not docs:
+                        st.info("No documents found for this applicant.")
+                    else:
+                        for d in docs:
+                            with st.expander(f"📄 {d.get('filename')} (#{d.get('id')})"):
+                                st.write({
+                                    "content_type": d.get("content_type"),
+                                    "stored_path": d.get("stored_path"),
+                                    "ocr_used": d.get("ocr_used"),
+                                    "text_chars": d.get("text_chars"),
+                                    "created_at": d.get("created_at"),
+                                })
+                                if st.button(f"Show Extracted Text #{d.get('id')}", key=f"showtxt_{d.get('id')}"):
+                                    # (Assumes backend has /documents/{id})
+                                    r2 = api_get(f"/documents/{d.get('id')}")
+                                    if r2.status_code == 200:
+                                        st.code(r2.json().get("extracted_text", ""), language="markdown")
+                                    else:
+                                        st.warning("Backend missing /documents/{id} endpoint.")
+                else:
+                    st.warning("No /documents endpoint in backend yet. I can add it on request.")
+            except Exception as e:
+                st.error(f"Network error: {e}")
+
+def render_applicant_form() -> Dict[str, Any]:
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        name = st.text_input("Name", value="Dev Worker")
+        emirates_id = st.text_input("Emirates ID", value="784-1987-1234567-1")
+        age = st.number_input("Age", min_value=1, value=29)
+        family_size = st.number_input("Family Size", min_value=1, value=3)
+    with c2:
+        job_role = st.text_input("Job Role", value="HVAC Technician")
+        skills_txt = st.text_input("Skills (comma-sep)", value="HVAC, AutoCAD, Site, Excel")
+        monthly_income_aed = st.number_input("Monthly Income (AED)", min_value=0.0, value=5200.0, step=100.0)
+        liabilities_aed = st.number_input("Liabilities (AED)", min_value=0.0, value=1800.0, step=100.0)
+    with c3:
+        assets_aed = st.number_input("Assets (AED)", min_value=0.0, value=25000.0, step=500.0)
+        employment_history_months = st.number_input("Employment History (months)", min_value=0, value=10)
+        region = st.text_input("Region", value="UAE")
+    with st.expander("Additional data (JSON)", expanded=False):
+        extra_data_text = st.text_area("extra_data", value="{}", height=120)
+        try:
+            extra_data = json.loads(extra_data_text) if extra_data_text.strip() else {}
+        except Exception:
+            st.warning("Invalid JSON; extra_data ignored.")
+            extra_data = {}
+
+    return {
+        "name": name,
+        "emirates_id": emirates_id,
+        "age": int(age),
+        "family_size": int(family_size),
+        "job_role": job_role,
+        "skills": [s.strip() for s in skills_txt.split(",") if s.strip()],
+        "monthly_income_aed": float(monthly_income_aed),
+        "liabilities_aed": float(liabilities_aed),
+        "assets_aed": float(assets_aed),
+        "employment_history_months": int(employment_history_months),
+        "region": region,
+        "extra_data": extra_data,
+    }
+
+def render_applicant_update_form(existing_row: Dict[str, Any]) -> Dict[str, Any]:
+    st.caption("Leave a field blank to keep as-is. Only provided fields are updated.")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        name = st.text_input("Name", value=existing_row.get("name", ""))
+        emirates_id = st.text_input("Emirates ID", value=existing_row.get("emirates_id", ""))
+        age = st.text_input("Age", value=str(existing_row.get("age", "")))
+        family_size = st.text_input("Family Size", value=str(existing_row.get("family_size", "")))
+    with c2:
+        job_role = st.text_input("Job Role", value=existing_row.get("job_role",""))
+        skills_txt = st.text_input("Skills (comma-sep)", value=", ".join(existing_row.get("skills") or []))
+        monthly_income_aed = st.text_input("Monthly Income (AED)", value=str(existing_row.get("monthly_income_aed","")))
+        liabilities_aed = st.text_input("Liabilities (AED)", value=str(existing_row.get("liabilities_aed","")))
+    with c3:
+        assets_aed = st.text_input("Assets (AED)", value=str(existing_row.get("assets_aed","")))
+        employment_history_months = st.text_input("Employment History (months)", value=str(existing_row.get("employment_history_months","")))
+        region = st.text_input("Region", value=existing_row.get("region",""))
+
+    with st.expander("extra_data (merge by default)", expanded=False):
+        extra_data_text = st.text_area("extra_data JSON (merged)", value=json.dumps(existing_row.get("extra_data") or {}, indent=2), height=150)
+        extra_strategy = st.selectbox("extra_data strategy", ["merge","replace"], index=0, key="extra_data strategy")
+
+    def to_float(txt): 
+        return float(txt) if txt.strip() not in ("", "None") else None
+    def to_int(txt):
+        return int(float(txt)) if txt.strip() not in ("", "None") else None
+
+    # Build partial update payload
+    payload = {
+        "name": name or None,
+        "emirates_id": emirates_id or None,
+        "age": to_int(age),
+        "family_size": to_int(family_size),
+        "job_role": job_role or None,
+        "skills": [s.strip() for s in skills_txt.split(",")] if skills_txt.strip() else None,
+        "monthly_income_aed": to_float(monthly_income_aed),
+        "liabilities_aed": to_float(liabilities_aed),
+        "assets_aed": to_float(assets_aed),
+        "employment_history_months": to_int(employment_history_months),
+        "region": region or None,
+        "extra_strategy": extra_strategy,
+    }
+    # extra_data
+    try:
+        if extra_data_text.strip():
+            payload["extra_data"] = json.loads(extra_data_text)
+    except Exception:
+        st.warning("Invalid extra_data JSON; ignoring.")
+
+    # Remove keys that are None to avoid needless writes
+    return {k:v for k,v in payload.items() if v is not None and (k != "skills" or v is not None)}
+
+def render_applicant_editable_from_extract(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Render an editable form for fields extracted from document. Returns PATCH payload."""
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        name = st.text_input("Name", value=str(data.get("name") or ""))
+        emirates_id = st.text_input("Emirates ID", value=str(data.get("emirates_id") or ""))
+        age = st.text_input("Age", value=str(data.get("age") or ""))
+        family_size = st.text_input("Family Size", value=str(data.get("family_size") or ""))
+    with c2:
+        job_role = st.text_input("Job Role", value=str(data.get("job_role") or ""))
+        skills_txt = st.text_input("Skills (comma-sep)", value=", ".join(data.get("skills") or []))
+        monthly_income_aed = st.text_input("Monthly Income (AED)", value=str(data.get("monthly_income_aed") or ""))
+        liabilities_aed = st.text_input("Liabilities (AED)", value=str(data.get("liabilities_aed") or ""))
+    with c3:
+        assets_aed = st.text_input("Assets (AED)", value=str(data.get("assets_aed") or ""))
+        employment_history_months = st.text_input("Employment History (months)", value=str(data.get("employment_history_months") or ""))
+        region = st.text_input("Region", value=str(data.get("region") or "UAE"))
+
+    with st.expander("extra_data (JSON)", expanded=False):
+        extra_data_text = st.text_area("extra_data", value=json.dumps(data.get("extra_data") or {}, indent=2), height=150)
+
+    def to_float(txt): 
+        return float(txt) if txt.strip() else None
+    def to_int(txt):
+        return int(float(txt)) if txt.strip() else None
+
+    payload = {
+        "name": name or None,
+        "emirates_id": emirates_id or None,
+        "age": to_int(age),
+        "family_size": to_int(family_size),
+        "job_role": job_role or None,
+        "skills": [s.strip() for s in skills_txt.split(",")] if skills_txt.strip() else None,
+        "monthly_income_aed": to_float(monthly_income_aed),
+        "liabilities_aed": to_float(liabilities_aed),
+        "assets_aed": to_float(assets_aed),
+        "employment_history_months": to_int(employment_history_months),
+        "region": region or None,
+        "extra_strategy": "merge",
+    }
+    try:
+        if extra_data_text.strip():
+            payload["extra_data"] = json.loads(extra_data_text)
+    except Exception:
+        st.warning("Invalid extra_data JSON; ignoring.")
+
+    # Save current edits into session (so user can also create-new from them)
+    st.session_state["edited_from_extract"] = {
+        "name": name, "emirates_id": emirates_id,
+        "age": to_int(age), "family_size": to_int(family_size),
+        "job_role": job_role, "skills": [s.strip() for s in skills_txt.split(",")] if skills_txt.strip() else [],
+        "monthly_income_aed": to_float(monthly_income_aed) or 0.0,
+        "liabilities_aed": to_float(liabilities_aed) or 0.0,
+        "assets_aed": to_float(assets_aed) or 0.0,
+        "employment_history_months": to_int(employment_history_months) or 0,
+        "region": region or "UAE",
+        "extra_data": json.loads(extra_data_text) if extra_data_text.strip() else {},
+    }
+    return {k:v for k,v in payload.items() if v is not None and (k != "skills" or v is not None)}
+
+def update_to_create_payload(edited_update_payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Turn a PATCH-like payload into a POST payload with defaults."""
+    def get(k, default):
+        return edited_update_payload.get(k, default)
+    return {
+        "name": get("name", "Unknown") or "Unknown",
+        "emirates_id": get("emirates_id", "N/A") or "N/A",
+        "age": int(get("age", 18) or 18),
+        "family_size": int(get("family_size", 1) or 1),
+        "job_role": get("job_role", "Unknown") or "Unknown",
+        "skills": get("skills", []) or [],
+        "monthly_income_aed": float(get("monthly_income_aed", 0.0) or 0.0),
+        "liabilities_aed": float(get("liabilities_aed", 0.0) or 0.0),
+        "assets_aed": float(get("assets_aed", 0.0) or 0.0),
+        "employment_history_months": int(get("employment_history_months", 0) or 0),
+        "region": get("region", "UAE") or "UAE",
+        "extra_data": get("extra_data", {}) or {},
+    }
+
+def select_applicant_with_preview(key: str):
+    """Select applicant and show JSON preview; returns (row, id)."""
     try:
         r = api_get("/applicants")
-        if r.status_code == 200:
-            data = r.json()["applicants"]
-            if not data:
-                st.info("No applicants yet. Add one above.")
-                return
-
-            id_to_row = {row["id"]: row for row in data}
-            ids = [row["id"] for row in data]
-            default_index = 0
-            if st.session_state["selected_applicant_id"] in id_to_row:
-                default_index = ids.index(st.session_state["selected_applicant_id"])
-
-            selected_id = st.selectbox("Select Applicant", ids, index=default_index)
-            st.session_state["selected_applicant_id"] = selected_id
-
-            row = id_to_row[selected_id]
+        if r.status_code != 200 or not r.json().get("applicants"):
+            st.info("No applicants yet. Use Manual Entry or Upload Document to create one.")
+            return None, None
+        data = r.json()["applicants"]
+        id_to_row = {row["id"]: row for row in data}
+        ids = [row["id"] for row in data]
+        default_index = 0
+        if st.session_state["selected_applicant_id"] in id_to_row:
+            default_index = ids.index(st.session_state["selected_applicant_id"])
+        selected_id = st.selectbox("Select Applicant", ids, index=default_index,key = key)
+        st.session_state["selected_applicant_id"] = selected_id
+        row = id_to_row[selected_id]
+        with st.expander("Selected Applicant JSON", expanded=False):
             st.json(row)
-        else:
-            st.error(r.json().get("detail") or "Failed to fetch applicants.")
+        return row, selected_id
     except Exception as e:
         st.error(f"Network error: {e}")
+        return None, None
 
 def page_records():
     st.set_page_config(page_title="Records – Social Support", page_icon="✅", layout="wide")
@@ -238,7 +533,7 @@ def page_records():
         default_index = 0
         if st.session_state["selected_applicant_id"] in id_to_row:
             default_index = ids.index(st.session_state["selected_applicant_id"])
-        selected_id = st.selectbox("Select Applicant", ids, index=default_index)
+        selected_id = st.selectbox("Select Applicant", ids, index=default_index, key="records_select_applicant")
         st.session_state["selected_applicant_id"] = selected_id
     except Exception as e:
         st.error(f"Network error: {e}")
@@ -271,11 +566,7 @@ def page_records():
 
     if compute or refresh:
         try:
-            payload = {
-                "applicant_id": int(selected_id),
-                "force_recompute": bool(refresh),
-                "system_ctx": system_ctx,
-            }
+            payload = {"applicant_id": int(selected_id), "force_recompute": bool(refresh), "system_ctx": system_ctx}
             r = api_post("/workflow/run", payload)
             if r.status_code == 200:
                 st.success("Record ready.")
@@ -330,7 +621,7 @@ def page_chat():
         default_index = 0
         if st.session_state["selected_applicant_id"] in id_to_row:
             default_index = ids.index(st.session_state["selected_applicant_id"])
-        selected_id = st.selectbox("Select Applicant", ids, index=default_index)
+        selected_id = st.selectbox("Select Applicant", ids, index=default_index, key="chat_select_applicant")
         st.session_state["selected_applicant_id"] = selected_id
     except Exception as e:
         st.error(f"Network error: {e}")
