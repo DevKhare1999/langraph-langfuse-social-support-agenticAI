@@ -86,25 +86,23 @@ Create an `.env` (copy from `.env.example` if present):
 SECRET_KEY=replace-with-strong-secret
 
 # DB
-DB_NAME=postgres
-DB_USER=postgres
-DB_PASSWORD=postgres
-DB_HOST=postgres           # when using docker compose; use localhost if running locally
-DB_PORT=5432
+
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=postgres
+POSTGRES_DB=postgres      
+POSTGRES_HOST=postgres              # when using docker compose; use localhost if running locally
+POSTGRES_PORT=5432
 
 # LLM (Ollama)
-OLLAMA_HOST=http://ollama:11434    # docker compose service name; use http://127.0.0.1:11434 locally
+OLLAMA_HOST=http://host.docker.internal:11434   # use http://host.docker.internal:11434 locally
 OLLAMA_MODEL=gemma3
 OPENAI_API_KEY=ollama               # any non-empty string for OpenAI-compatible clients
 
-# Optional: Langfuse (observability)
-LANGFUSE_PUBLIC_KEY=
-LANGFUSE_SECRET_KEY=
-LANGFUSE_HOST=
+# Not Optional: Langfuse (observability)    # clone and docker compose up the following repo https://github.com/langfuse/langfuse.git
+LANGFUSE_PUBLIC_KEY= <key>
+LANGFUSE_SECRET_KEY= <key>
+LANGFUSE_HOST= http://host.docker.internal:3000
 ```
-
-> If running **outside** Docker, set `DB_HOST=localhost` and `OLLAMA_HOST=http://127.0.0.1:11434`.
-
 ---
 
 ## Database Schema (one-time)
@@ -159,29 +157,18 @@ We use a scikit-learn **multi-label** pipeline trained on a synthetic dataset. T
 ### 1) Install local deps (for training)
 
 ```bash
+python -m venv venv
+source venv/Script/activate
+
 pip install -r requirements.txt
 ```
 
-### 2) Ensure Python can import `ml.components`
-
-Make sure the directory structure includes `ml/__init__.py`. Then **run from the repo root**:
-
-**Option A – run as a module (recommended)**
+**Run as a module**
 
 ```bash
 python -m ml.train_provider_reco --model_dir app/models
 ```
 
-**Option B – set PYTHONPATH (ad-hoc)**
-
-```bash
-# macOS/Linux
-PYTHONPATH=. python ml/train_provider_reco.py --model_dir app/models
-
-# Windows PowerShell
-$env:PYTHONPATH="."
-python ml\train_provider_reco.py --model_dir app/models
-```
 
 This will generate:
 
@@ -200,36 +187,11 @@ If you moved custom transformers into `ml/components.py` and trained via module 
 > Fix by running `python -m ml.train_provider_reco ...` from repo root or setting `PYTHONPATH=.`.
 
 ---
-
-## Run Locally (without Docker)
-
-Backend:
-
-```bash
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-Frontend:
-
-```bash
-export API_BASE_URL="http://localhost:8000"   # PowerShell: $env:API_BASE_URL="http://localhost:8000"
-streamlit run streamlit_app.py
-```
-
-Ollama (if not already running):
-
-```bash
-ollama serve
-```
-
----
-
 ## Docker Compose (Backend + Frontend + Postgres + Ollama)
 
 > The commands below assume your `docker-compose.yml` defines at least:
 >
 > * `backend` (FastAPI)
-> * `frontend` (Streamlit)
 > * `postgres`
 > * `ollama` (optional if you run Ollama on host; then set `OLLAMA_HOST` appropriately)
 
@@ -245,31 +207,19 @@ docker compose build --no-cache
 docker compose up -d
 ```
 
-### 3) Verify services
+Frontend:
 
-* Backend: [http://localhost:8000/docs](http://localhost:8000/docs)
-* Frontend: [http://localhost:8501/](http://localhost:8501/) (or the port you mapped)
-* Postgres: on the compose network as `postgres:5432`
-* Ollama: on the compose network as `ollama:11434`
-
-> **Note**: The backend must be able to see the **trained model files** at runtime:
->
-> * Either build them **into** the image during `docker build` (COPY `app/models/...`)
-> * Or **mount** a volume mapping `app/models` from host → container.
-
-Example volume mapping in `docker-compose.yml` for backend:
-
-```yaml
-services:
-  backend:
-    volumes:
-      - ./app/models:/app/app/models
+```bash
+export API_BASE_URL="http://localhost:8000"   # PowerShell: $env:API_BASE_URL="http://localhost:8000"
+pip install requests
+pip install streamlit
+streamlit run streamlit_app.py
 ```
 
-If you prefer to train **inside** the backend image, add a Docker build step that runs:
+Ollama (if not already running):
 
-```dockerfile
-RUN python -m ml.train_provider_reco --model_dir app/models
+```bash
+ollama serve
 ```
 
 ---
