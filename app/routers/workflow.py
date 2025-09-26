@@ -4,6 +4,7 @@ from app.schemas.applicant import Applicant
 from app.routers.deps import get_current_user
 from app.services import applicant_service, decision_service
 from app.services.workflow_service import run_agentic_flow
+import json
 
 router = APIRouter(prefix="/workflow", tags=["workflow"])
 
@@ -22,8 +23,8 @@ def run_workflow(payload: RunDecisionIn, user=Depends(get_current_user)):
         applicant_id=payload.applicant_id,
         decision=result.get("decision","soft_decline"),
         score=result.get("score"),
-        issues=result.get("issues", []),
-        recommendations=result.get("recommendations", []),
+        issues=json.dumps(result.get("issues", [])),
+        recommendations= json.dumps(result.get("recommendations", [])),
         rationale=result.get("rationale",""),
         raw_answer=result.get("raw_answer",""),
     )
@@ -42,8 +43,8 @@ def _to_out(row: dict) -> DecisionOut:
         applicant_id=row["applicant_id"],
         decision=row["decision"],
         score=row["score"],
-        issues=row["issues"] or [],
-        recommendations=row["recommendations"] or [],
+        issues=row["issues"] or "",
+        recommendations=row["recommendations"] or "",
         rationale=row["rationale"] or "",
-        raw_answer=row["raw_answer"] or "{}",
+        raw_answer=row["raw_answer"] or "{ }",
     )

@@ -13,11 +13,11 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
 
     # DB
-    DB_NAME: str = Field(default_factory=lambda: os.getenv("DB_NAME", "postgres"))
-    DB_USER: str = Field(default_factory=lambda: os.getenv("DB_USER", "postgres"))
-    DB_PASSWORD: str = Field(default_factory=lambda: os.getenv("DB_PASSWORD", "postgres"))
-    DB_HOST: str = Field(default_factory=lambda: os.getenv("DB_HOST", "localhost"))
-    DB_PORT: str = Field(default_factory=lambda: os.getenv("DB_PORT", "5432"))
+    DB_NAME: str = Field(default_factory=lambda: os.getenv("POSTGRES_NAME", "postgres"))
+    DB_USER: str = Field(default_factory=lambda: os.getenv("POSTGRES_USER", "postgres"))
+    DB_PASSWORD: str = Field(default_factory=lambda: os.getenv("POSTGRES_PASSWORD", "postgres"))
+    DB_HOST: str = Field(default_factory=lambda: os.getenv("POSTGRES_HOST", "postgres"))
+    DB_PORT: str = Field(default_factory=lambda: os.getenv("POSTGRES_PORT", "5432"))
 
     # LLM / Observability
     OLLAMA_HOST: str = Field(default_factory=lambda: os.getenv("OLLAMA_HOST", "http://localhost:11434"))

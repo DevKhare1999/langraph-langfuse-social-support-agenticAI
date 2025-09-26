@@ -10,7 +10,7 @@ def get_decision_by_applicant(applicant_id: int) -> Optional[Dict[str, Any]]:
     finally:
         conn.close()
 
-def upsert_decision(applicant_id: int, decision: str, score, issues, recommendations, rationale: str, raw_answer: str) -> None:
+def upsert_decision(applicant_id: int, decision: str, score: float , issues: str, recommendations: str, rationale: str, raw_answer: str) -> None:
     conn = get_db_connection()
     try:
         with conn, conn.cursor() as cur:

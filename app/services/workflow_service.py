@@ -1,3 +1,6 @@
+import os
+import joblib
+import pandas as pd
 import json, uuid
 from app.schemas.applicant import Applicant
 from app.schemas.decision import SystemContext
@@ -5,6 +8,10 @@ from app.schemas.agent import AgentState
 from typing import Dict, Any, List, Optional
 import ollama
 from app.core.config import get_settings
+
+# Lazy-loaded globals for the model
+_PROVIDER_MODEL = None
+_PROVIDER_LABELS = None  # this is a MultiLabelBinarizer instance
 
 from langfuse import observe as _observe_root  # safe if missing
 from langgraph.graph import StateGraph, START, END
@@ -80,31 +87,120 @@ def eligibility_score(payload: str) -> str:
     decision = "approve" if score >= 60 else "soft_decline"
     return json.dumps({"score": round(score,2), "decision": decision})
 
-@tool("enablement_recos", "Recommend upskilling, job matching and counseling based on skills and job role.")
-@observe(name="tool:enablement_recos")
-def enablement_recos(payload: str) -> str:
-    data = json.loads(payload)
-    a = Applicant(**data["applicant"]).dict()
-    ctx = SystemContext(**data["system_ctx"]).dict()
-    role = a["job_role"].lower()
-    skills = [s.lower() for s in a["skills"]]
+def _load_provider_model_once():
+    """Load sklearn pipeline + label binarizer once (lazy)."""
+    global _PROVIDER_MODEL, _PROVIDER_LABELS
+    if _PROVIDER_MODEL is not None and _PROVIDER_LABELS is not None:
+        return
+    model_path = os.path.join("app", "models", "provider_reco.joblib")
+    labels_path = os.path.join("app", "models", "provider_reco_labels.joblib")
+    if os.path.exists(model_path) and os.path.exists(labels_path):
+        try:
+            _PROVIDER_MODEL = joblib.load(model_path)
+            _PROVIDER_LABELS = joblib.load(labels_path)
+        except Exception:
+            _PROVIDER_MODEL, _PROVIDER_LABELS = None, None
+    else:
+        _PROVIDER_MODEL, _PROVIDER_LABELS = None, None
+
+
+def _rule_based_enablement_recos(applicant: dict, ctx: dict, top_k: int = 4) -> dict:
+    """Your original heuristic as a fallback path."""
+    role = str(applicant.get("job_role","")).lower()
+    skills = [str(s).lower() for s in applicant.get("skills", [])]
 
     recos = []
-    # match to shortage roles
-    if role in ctx["shortage_roles"]:
+    if role in [r.lower() for r in ctx.get("shortage_roles", [])]:
         recos.append({"type":"job_match","note": f"Priority matching for shortage role: {role}"})
 
-    # simple skills-based courses
     if any(s in skills for s in ["python","excel","sql","pandas","etl"]):
         recos.append({"type":"course","provider":"Coursera","title":"Data Analytics Professional"})
     if any(s in skills for s in ["hvac","autocad","revit","mech","site"]):
         recos.append({"type":"course","provider":"Udacity","title":"Intro to Building Systems & BIM"})
 
-    # universal supports
     recos.append({"type":"counseling","provider":"Career Center","note":"1:1 CV and interview prep"})
-    recos.append({"type":"platform","provider": ctx["enablement_providers"][0], "note":"Register for national programs"})
+    provs = ctx.get("enablement_providers") or []
+    if provs:
+        recos.append({"type":"platform","provider": provs[0], "note":"Register for national programs"})
+    return {"recommendations": recos[:top_k]}
 
-    return json.dumps({"recommendations": recos[:4]})
+
+@tool("enablement_recos", "Recommend upskilling, job matching and counseling based on skills and job role (ML-backed).")
+@observe(name="tool:enablement_recos")
+def enablement_recos(payload: str) -> str:
+    """
+    INPUT:  payload = json.dumps({"applicant": {...}, "system_ctx": {...}})
+    OUTPUT: json.dumps({"recommendations": [...]})
+    - Uses sklearn model if available; otherwise falls back to rule-based logic.
+    - Keeps EXACT same I/O contract as before.
+    """
+    try:
+        data = json.loads(payload)
+        a = Applicant(**data["applicant"]).dict()
+        ctx = SystemContext(**data["system_ctx"]).dict()
+    except Exception as e:
+        return json.dumps({"recommendations": [], "error": f"validation_exception: {e}"})
+
+    # Ensure model is loaded (lazy)
+    _load_provider_model_once()
+
+    # If model missing, fallback to rules
+    if _PROVIDER_MODEL is None or _PROVIDER_LABELS is None:
+        return json.dumps(_rule_based_enablement_recos(a, ctx, top_k=4))
+
+    # Build a single-row DataFrame consistent with training features
+    row = {
+        "job_role": str(a.get("job_role","")).lower(),
+        "region": a.get("region", "UAE"),
+        "age": int(a.get("age", 0)),
+        "family_size": int(a.get("family_size", 1)),
+        "monthly_income_aed": float(a.get("monthly_income_aed", 0.0)),
+        "liabilities_aed": float(a.get("liabilities_aed", 0.0)),
+        "assets_aed": float(a.get("assets_aed", 0.0)),
+        "employment_history_months": int(a.get("employment_history_months", 0)),
+        "skills": [str(s).lower() for s in (a.get("skills") or [])],
+    }
+    X = pd.DataFrame([row])
+
+    # Predict probabilities and rank providers
+    try:
+        proba = _PROVIDER_MODEL.predict_proba(X)
+        if isinstance(proba, list):  # OneVsRest sometimes returns list of arrays
+            # Convert list of (n_samples, 1) into (n_samples, n_classes)
+            proba = np.hstack(proba)
+        proba = proba[0]  # shape: (n_labels,)
+        classes = list(_PROVIDER_LABELS.classes_)
+        scored = sorted(zip(classes, proba), key=lambda t: t[1], reverse=True)
+
+        # Optional: filter against ctx.enablement_providers to keep system-consistent
+        allowed = [p.lower() for p in (ctx.get("enablement_providers") or [])]
+        recs = []
+        for provider, p in scored:
+            if allowed and provider.lower() not in allowed:
+                continue
+            # Map provider to a friendly type/title (customize as needed)
+            if provider in ("Coursera","Udacity"):
+                typ = "course"
+                title = "Data Analytics Professional" if provider == "Coursera" else "Intro to Building Systems & BIM"
+            elif provider in ("Nafis","Dubai Careers","Abu Dhabi HR"):
+                typ, title = "platform", provider
+            elif provider in ("Local Job Fair",):
+                typ, title = "job_fair", provider
+            else:
+                typ, title = "counseling", provider
+            recs.append({"type": typ, "provider": provider, "title": title, "note": f"model_score={p:.2f}"})
+            if len(recs) >= 4:
+                break
+
+        # Ensure at least a couple universal supports if filtering removed too much
+        if len(recs) < 2:
+            recs.append({"type":"counseling","provider":"Career Center","note":"1:1 CV and interview prep"})
+
+        return json.dumps({"recommendations": recs[:4]})
+
+    except Exception as e:
+        # Any runtime ML error → safe fallback
+        return json.dumps(_rule_based_enablement_recos(a, ctx, top_k=4) | {"warning": f"ml_fallback: {e}"})
 
 # === LLM plumbing ===
 def ollama_chat(system: str, messages: List[Dict[str, str]], model: Optional[str] = None, meta: Optional[dict] = None) -> str:
