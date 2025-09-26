@@ -291,37 +291,16 @@ All protected routes use `Authorization: Bearer <token>`.
   python -m ml.train_provider_reco --model_dir app/models
   ```
 
-  or set `PYTHONPATH=.`.
-
 * **Backend can’t find models in Docker**
   Ensure `app/models` exists **in the container** (copy at build time or mount as a volume).
   Verify `PROVIDER_MODEL` loads by checking backend logs on startup.
 
 * **Ollama connection errors**
 
-  * If running in Docker, set `OLLAMA_HOST=http://ollama:11434` and ensure `ollama` service is up.
-  * If running locally, set `OLLAMA_HOST=http://127.0.0.1:11434` and `ollama serve` is running.
+  * If running locally, set `OLLAMA_HOST=http://host.docker.internal:11434` and `ollama serve` is running.
 
 * **No records when chatting**
   Compute the record first on the **Eligibility & Enablement** page.
 
 ---
 
-## One-shot Quick Start (Docker)
-
-```bash
-# 0) (Optional) Train model on host so it’s available to the backend:
-python -m ml.train_provider_reco --model_dir app/models
-
-# 1) Build fresh images
-docker compose build --no-cache
-
-# 2) Start everything
-docker compose up -d
-
-# 3) Open:
-#    Backend:   http://localhost:8000/docs
-#    Frontend:  http://localhost:8501/
-```
-
-If you want me to include a **ready-to-use `docker-compose.yml`** (with volumes and init SQL) or add **Alembic migrations**, say the word and I’ll drop that in next.
