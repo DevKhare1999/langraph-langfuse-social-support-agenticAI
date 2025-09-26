@@ -92,7 +92,7 @@ def map_text_to_applicant_fields(raw_text: str) -> Dict[str, Any]:
         "\"liabilities_aed\": float, \"assets_aed\": float, \"employment_history_months\": int,\n"
         "\"region\": str, \"extra_data\": { ... any other relevant fields from document ... }\n"
         "}\n"
-        "If a field is missing, fill a sensible default (age>=1, family_size>=1, income>=0)."
+        "If a field information is missing from the document, you can ignore it."
     )
     user = f"Document text:\n```\n{raw_text[:4000]}\n```"  # truncate to keep request small
     resp = client.chat.completions.create(
