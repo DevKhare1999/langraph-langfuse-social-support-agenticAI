@@ -293,7 +293,7 @@ def page_applicants():
         if not selected_id:
             st.info("Select an applicant to view documents.")
         else:
-            st.info("Attempting to fetch documents via `/documents?applicant_id=...` (if not implemented, ask me to add it in backend).")
+            st.info("Attempting to fetch documents... ")
             try:
                 resp = api_get(f"/documents?applicant_id={selected_id}")
                 if resp.status_code == 200:

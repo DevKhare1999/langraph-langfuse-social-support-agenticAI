@@ -75,9 +75,10 @@ docker-compose.yml          # assumed to exist (backend, streamlit, postgres, op
 * **PostgreSQL** (if running locally without Compose)
 * **Docker & Docker Compose** (for containerized run)
 * **Langfuse** (running on 3000)
+
  ```bash
   git clone https://github.com/langfuse/langfuse.git
-  ```
+ ```
 ---
 
 ## Environment Variables
@@ -206,6 +207,22 @@ CREATE TABLE IF NOT EXISTS decisions (
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE applicants
+  ADD COLUMN IF NOT EXISTS extra_data JSONB NOT NULL DEFAULT '{}'::jsonb;
+
+CREATE TABLE IF NOT EXISTS applicant_documents (
+  id SERIAL PRIMARY KEY,
+  applicant_id INT NULL REFERENCES applicants(id) ON DELETE SET NULL,
+  filename TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  stored_path TEXT NOT NULL,
+  ocr_used BOOLEAN NOT NULL DEFAULT FALSE,
+  text_chars INT NOT NULL DEFAULT 0,
+  extracted_text TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 ```
 ---
 ## Frontend Navigation (Streamlit)
