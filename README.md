@@ -137,7 +137,7 @@ python -m ml.smoke_test.py
 ```
 
 ---
-## Docker Compose (Backend + Frontend + Postgres + Ollama)
+## Docker Compose (Backend + Postgres)
 
 > The commands below assume your `docker-compose.yml` defines at least:
 >
