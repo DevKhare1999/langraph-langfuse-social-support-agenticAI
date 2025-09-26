@@ -74,7 +74,10 @@ docker-compose.yml          # assumed to exist (backend, streamlit, postgres, op
   ```
 * **PostgreSQL** (if running locally without Compose)
 * **Docker & Docker Compose** (for containerized run)
-
+* **Langfuse** (running on 3000)
+ ```bash
+  git clone https://github.com/langfuse/langfuse.git
+  ```
 ---
 
 ## Environment Variables
