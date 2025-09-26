@@ -157,15 +157,6 @@ docker compose build --no-cache
 docker compose up -d
 ```
 
-Frontend:
-
-```bash
-export API_BASE_URL="http://localhost:8000"   # PowerShell: $env:API_BASE_URL="http://localhost:8000"
-pip install requests
-pip install streamlit
-streamlit run streamlit_app.py
-```
-
 Ollama (if not already running):
 
 ```bash
@@ -215,6 +206,16 @@ CREATE TABLE IF NOT EXISTS decisions (
 ```
 ---
 ## Frontend Navigation (Streamlit)
+
+
+Frontend:
+
+```bash
+export API_BASE_URL="http://localhost:8000"   # PowerShell: $env:API_BASE_URL="http://localhost:8000"
+pip install requests
+pip install streamlit
+streamlit run streamlit_app.py
+```
 
 1. **Login**
 
