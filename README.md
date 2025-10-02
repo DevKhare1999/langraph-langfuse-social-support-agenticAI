@@ -1,7 +1,3 @@
-Here’s an updated **README** that includes the new **document ingestion (OCR/PDF extraction + LLM mapping)**, **applicant editing**, and **documents API**. It also updates the Streamlit UI description to reflect the new tabs under Applicant Data.
-
----
-
 # Social Support – LLM Backend & Streamlit Frontend
 
 This repo delivers the **LLM-only** portion of a Social Support prototype:
