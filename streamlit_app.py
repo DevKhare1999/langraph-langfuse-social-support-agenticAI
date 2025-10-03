@@ -41,21 +41,21 @@ def api_post(path: str, payload: Dict[str, Any], auth: bool = True) -> requests.
     headers = {"Content-Type": "application/json"}
     if auth:
         headers.update(_auth_headers())
-    return requests.post(url, headers=headers, data=json.dumps(payload), timeout=60)
+    return requests.post(url, headers=headers, data=json.dumps(payload), timeout=300000)
 
 def api_get(path: str, auth: bool = True) -> requests.Response:
     url = f"{API_BASE_URL}{path}"
     headers = {}
     if auth:
         headers.update(_auth_headers())
-    return requests.get(url, headers=headers, timeout=60)
+    return requests.get(url, headers=headers, timeout=300000)
 
 def api_patch(path: str, payload: Dict[str, Any], auth: bool = True) -> requests.Response:
     url = f"{API_BASE_URL}{path}"
     headers = {"Content-Type": "application/json"}
     if auth:
         headers.update(_auth_headers())
-    return requests.patch(url, headers=headers, data=json.dumps(payload), timeout=60)
+    return requests.patch(url, headers=headers, data=json.dumps(payload), timeout=300000)
 
 def api_upload_ingest(file_bytes: bytes, filename: str, content_type: str, applicant_id: Optional[int], save: bool) -> requests.Response:
     url = f"{API_BASE_URL}/ingest/upload"
@@ -67,7 +67,7 @@ def api_upload_ingest(file_bytes: bytes, filename: str, content_type: str, appli
     files = {
         "file": (filename, file_bytes, content_type or "application/octet-stream")
     }
-    return requests.post(url, headers=headers, params=params, files=files, timeout=120)
+    return requests.post(url, headers=headers, params=params, files=files, timeout=300000)
 
 # =========================
 # UI Helpers
